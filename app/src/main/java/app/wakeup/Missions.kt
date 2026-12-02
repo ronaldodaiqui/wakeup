@@ -330,11 +330,18 @@ fun ShakeMission(target: Int, onActivity: () -> Unit, onDone: () -> Unit) {
     var count by remember { mutableIntStateOf(0) }
     val last = remember { LongArray(1) }
     var finished by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    // A real, hard shake: about 2.8× gravity. Some phones' sensors top out at 2 g, where 2.8 g
+    // could never be reached and the alarm couldn't be turned off, so cap it below the sensor's limit.
+    val threshold = remember {
+        val sensor = (ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager).getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        shakeThreshold(sensor?.maximumRange ?: 0f)
+    }
     val has = SensorListener(Sensor.TYPE_ACCELEROMETER) { e ->
         val g = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / SensorManager.GRAVITY_EARTH
         val now = System.currentTimeMillis()
-        // A real, hard shake: about 2.8× gravity, and at most ~3 per second.
-        if (g > 2.8f && now - last[0] > 300 && !finished) {
+        // At most ~3 shakes per second.
+        if (g > threshold && now - last[0] > 300 && !finished) {
             last[0] = now
             count++
             onActivity()
@@ -349,6 +356,12 @@ fun ShakeMission(target: Int, onActivity: () -> Unit, onDone: () -> Unit) {
         if (!has) Text("This phone has no motion sensor.", color = Bad)
     }
     if (!has) LaunchedEffect(Unit) { delay(1500); onDone() }
+}
+
+/** Shake strength needed, in g, for a sensor that reads up to [maxRange] m/s² per axis. */
+fun shakeThreshold(maxRange: Float): Float {
+    val maxG = maxRange / SensorManager.GRAVITY_EARTH
+    return if (maxG <= 0f) 2.8f else minOf(2.8f, maxG * 0.85f).coerceAtLeast(1.6f)
 }
 
 // ---------------- Steps ----------------

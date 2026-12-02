@@ -36,9 +36,11 @@ data class RingState(
     val checkDeadline: Long = 0L,
     /** -1 = unlimited */
     val snoozesLeft: Int,
+    /** Ringing because a wake-up check went unanswered. */
+    val missedCheck: Boolean = false,
 ) {
     val test: Boolean get() = alarm.id == AlarmStore.TEST_ID
-    val canSnooze: Boolean get() = !check && !test && snoozesLeft != 0
+    val canSnooze: Boolean get() = !check && !test && !missedCheck && snoozesLeft != 0
 }
 
 object Notifications {
@@ -161,10 +163,12 @@ class AlarmService : Service() {
         }
     }
 
+    private val checkBuzz = Runnable { if (_state.value?.check == true) buzzOnce() }
+
     private val escalate = Runnable {
         val s = _state.value ?: return@Runnable
         if (!s.check) return@Runnable
-        val ringing = s.copy(check = false)
+        val ringing = s.copy(check = false, missedCheck = true)
         _state.value = ringing
         notifyState(ringing)
         startSound(ringing.alarm, gentle = false) // missed the wake-up check: no easing in
@@ -185,9 +189,12 @@ class AlarmService : Service() {
         val current = _state.value
 
         if (current != null) {
-            // Already ringing: keep the current alarm going. (The new one was already rescheduled.)
+            // Already ringing: keep this one going, and ring the new one a couple of minutes later.
             goForeground(current)
-            return START_REDELIVER_INTENT
+            if (id != current.alarm.id && id != AlarmStore.TEST_ID &&
+                kind != Scheduler.KIND_CHECK && AlarmStore.get(id) != null
+            ) Scheduler.retryLater(this, id)
+            return START_NOT_STICKY
         }
 
         val alarm = AlarmStore.get(id)
@@ -197,7 +204,8 @@ class AlarmService : Service() {
             return START_NOT_STICKY
         }
         begin(alarm, check = kind == Scheduler.KIND_CHECK)
-        return START_REDELIVER_INTENT
+        // A real alarm restarts if Android kills the app mid-ring. A test doesn't.
+        return if (id == AlarmStore.TEST_ID) START_NOT_STICKY else START_REDELIVER_INTENT
     }
 
     private fun begin(alarm: Alarm, check: Boolean) {
@@ -216,7 +224,7 @@ class AlarmService : Service() {
         goForeground(s)
 
         if (check) {
-            buzzOnce()
+            for (t in 0L until CHECK_WINDOW_MS step 15_000L) handler.postDelayed(checkBuzz, t)
             handler.postDelayed(escalate, CHECK_WINDOW_MS)
         } else {
             startSound(alarm, gentle = alarm.gentle)
@@ -371,7 +379,9 @@ class AlarmService : Service() {
                 AlarmStore.put(a.copy(enabled = false))
                 Scheduler.cancelRing(this, a.id)
             }
-            if (!s.check && a.wakeCheck) Scheduler.scheduleWakeCheck(this, a)
+            // One check per morning. Before, finishing the alarm from a *missed* check scheduled
+            // another check, which could miss again, forever: an alarm every ~6 minutes.
+            if (!s.check && !s.missedCheck && a.wakeCheck) Scheduler.scheduleWakeCheck(this, a)
         }
         stopEverything()
     }
@@ -392,6 +402,7 @@ class AlarmService : Service() {
 
     private fun stopEverything() {
         handler.removeCallbacks(escalate)
+        handler.removeCallbacks(checkBuzz)
         stopSound()
         muted = false
         _state.value = null

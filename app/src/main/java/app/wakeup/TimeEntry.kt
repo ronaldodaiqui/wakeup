@@ -179,7 +179,7 @@ fun TimeEntryDialog(hour: Int, minute: Int, onDone: (Int, Int) -> Unit, onDismis
             NumberPad(
                 onDigit = { digits = typeDigit(digits, it) },
                 onDelete = { digits = digits.dropLast(1) },
-                onEnter = { result?.let { (h, m) -> onDone(h, m) } },
+                onEnter = { if (digits.isEmpty()) onDismiss() else result?.let { (h, m) -> onDone(h, m) } },
                 enterEnabled = result != null,
                 keyHeight = 60.dp,
             )

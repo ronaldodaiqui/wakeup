@@ -96,6 +96,14 @@ object AlarmStore {
     fun snoozeUntil(id: Int) = prefs.getLong("snoozeAt_$id", 0L)
     fun setSnoozeUntil(id: Int, at: Long) = prefs.edit().putLong("snoozeAt_$id", at).apply()
 
+    /** Pending wake-up check time per alarm, so it shows in the list and can be cancelled. */
+    fun checkAt(id: Int) = prefs.getLong("checkAt_$id", 0L)
+    fun setCheckAt(id: Int, at: Long) = prefs.edit().putLong("checkAt_$id", at).apply()
+
+    /** Something is still coming for this alarm: its next ring, a snooze, or a wake-up check. */
+    fun isActive(a: Alarm, now: Long = System.currentTimeMillis()) =
+        a.enabled || snoozeUntil(a.id) > now || checkAt(a.id) > now
+
     // --- First-run ---
 
     var setupSeen: Boolean

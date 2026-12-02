@@ -95,6 +95,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         AlarmStore.init(this)
+        // Re-arm everything on open. Android cancels an app's alarms if it's force-stopped.
+        Scheduler.rescheduleAll(this)
         setContent { WakeTheme { AppRoot() } }
     }
 
@@ -293,6 +295,7 @@ private fun AlarmList(onNew: () -> Unit, onEdit: (Alarm) -> Unit, onSettings: ()
                             Scheduler.schedule(ctx, updated)
                             ringsInToast(ctx, updated)
                         } else {
+                            // Off means off: next ring, snooze and wake-up check.
                             Scheduler.cancelAll(ctx, a.id)
                             AlarmStore.resetSnoozes(a.id)
                         }
@@ -324,8 +327,10 @@ private fun AlarmCard(
     }
     Box {
     val (t, ap) = timeParts(ctx, a.hour, a.minute)
-    val faded = if (a.enabled) 1f else 0.45f
     val snoozeAt = AlarmStore.snoozeUntil(a.id)
+    val checkAt = AlarmStore.checkAt(a.id)
+    val active = a.enabled || snoozeAt > now || checkAt > now
+    val faded = if (active) 1f else 0.45f
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card)
             .combinedClickable(onClick = onClick, onLongClick = openMenu)
@@ -352,16 +357,23 @@ private fun AlarmCard(
                 Spacer(Modifier.width(6.dp))
                 Text(a.missionSummary(), color = Dim.copy(alpha = faded), style = MaterialTheme.typography.bodySmall)
             }
-            if (a.enabled && snoozeAt > now) {
+            if (snoozeAt > now) {
                 val z = millisToZoned(snoozeAt)
                 Text(
                     "Snoozed until ${formatTime(ctx, z.hour, z.minute)}",
                     color = Sun, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            if (checkAt > now) {
+                val z = millisToZoned(checkAt)
+                Text(
+                    "Wake-up check at ${formatTime(ctx, z.hour, z.minute)} · switch off to cancel",
+                    color = Lav, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
         Switch(
-            checked = a.enabled,
+            checked = active,
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(checkedTrackColor = Sun),
         )

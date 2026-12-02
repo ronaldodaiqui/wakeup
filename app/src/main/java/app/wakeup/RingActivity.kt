@@ -187,6 +187,7 @@ private fun AlarmFace(s: RingState, onStart: () -> Unit, onSnooze: () -> Unit) {
             Text(a.label, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         }
         if (s.test) Text("Test alarm", color = Dim)
+        if (s.missedCheck) Text("You didn't answer the wake-up check", color = Dim, textAlign = TextAlign.Center)
         Spacer(Modifier.weight(1f))
         if (a.mission != Mission.NONE) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -68,7 +68,9 @@ object Scheduler {
     fun schedule(ctx: Context, a: Alarm) {
         if (a.id == AlarmStore.TEST_ID) return
         if (!a.enabled) {
-            cancelAll(ctx, a.id)
+            // Only the regular ring. A pending snooze or wake-up check is cancelled on purpose
+            // (switching the alarm off, deleting it), never as a side effect of re-arming.
+            cancelRing(ctx, a.id)
             return
         }
         setAt(ctx, a.id, KIND_RING, a.nextTrigger().toMillis())
@@ -94,7 +96,16 @@ object Scheduler {
     }
 
     fun scheduleWakeCheck(ctx: Context, a: Alarm) {
-        setAt(ctx, a.id, KIND_CHECK, System.currentTimeMillis() + WAKE_CHECK_DELAY_MS)
+        val at = System.currentTimeMillis() + WAKE_CHECK_DELAY_MS
+        AlarmStore.setCheckAt(a.id, at)
+        setAt(ctx, a.id, KIND_CHECK, at)
+    }
+
+    /** An alarm went off while another was ringing: ring it a bit later instead of dropping it. */
+    fun retryLater(ctx: Context, id: Int) {
+        val at = System.currentTimeMillis() + 2 * 60_000L
+        AlarmStore.setSnoozeUntil(id, at)
+        setAt(ctx, id, KIND_SNOOZE, at)
     }
 
     fun cancelRing(ctx: Context, id: Int) = cancelKind(ctx, id, KIND_RING)
@@ -102,10 +113,11 @@ object Scheduler {
     fun cancelAll(ctx: Context, id: Int) {
         cancelKind(ctx, id, KIND_RING)
         cancelSnooze(ctx, id)
+        AlarmStore.setCheckAt(id, 0)
         cancelKind(ctx, id, KIND_CHECK)
     }
 
-    /** After reboot / time change / app update: put every alarm back. */
+    /** After reboot / time change / app update / app opened: put every alarm back. Safe to repeat. */
     fun rescheduleAll(ctx: Context) {
         AlarmStore.init(ctx)
         val now = System.currentTimeMillis()
@@ -114,6 +126,9 @@ object Scheduler {
             val snoozeAt = AlarmStore.snoozeUntil(a.id)
             if (snoozeAt > now) setAt(ctx, a.id, KIND_SNOOZE, snoozeAt)
             else if (snoozeAt != 0L) AlarmStore.setSnoozeUntil(a.id, 0)
+            val checkAt = AlarmStore.checkAt(a.id)
+            if (checkAt > now) setAt(ctx, a.id, KIND_CHECK, checkAt)
+            else if (checkAt != 0L) AlarmStore.setCheckAt(a.id, 0)
         }
         Bedtime.refresh(ctx)
     }
@@ -121,10 +136,10 @@ object Scheduler {
     /** The soonest upcoming ring across all alarms (including snoozes), or null. */
     fun nextRing(alarms: List<Alarm>): Pair<Alarm, Long>? {
         val now = System.currentTimeMillis()
-        return alarms.filter { it.enabled }.map { a ->
-            val snoozeAt = AlarmStore.snoozeUntil(a.id)
-            val regular = a.nextTrigger().toMillis()
-            a to if (snoozeAt > now) minOf(snoozeAt, regular) else regular
+        return alarms.mapNotNull { a ->
+            val snoozeAt = AlarmStore.snoozeUntil(a.id).takeIf { it > now }
+            val regular = if (a.enabled) a.nextTrigger().toMillis() else null
+            listOfNotNull(snoozeAt, regular).minOrNull()?.let { a to it }
         }.minByOrNull { it.second }
     }
 }

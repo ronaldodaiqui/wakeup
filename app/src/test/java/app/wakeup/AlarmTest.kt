@@ -104,4 +104,11 @@ class AlarmTest {
         val soon = Alarm(id = 2, hour = 9, minute = 30)
         assertEquals(null, Bedtime.nextNudge(listOf(soon), 480, fri0630))
     }
+
+    @Test
+    fun shakeIsAlwaysPossible() {
+        assertEquals(2.8f, shakeThreshold(78.4f), 0.001f)        // 8 g sensor: full strength
+        assertTrue(shakeThreshold(19.6133f) < 2.0f)               // 2 g sensor: under its limit
+        assertEquals(2.8f, shakeThreshold(0f), 0.001f)            // unknown range
+    }
 }
