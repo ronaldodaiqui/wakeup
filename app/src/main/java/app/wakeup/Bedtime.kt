@@ -23,7 +23,7 @@ object Bedtime {
     /** Choices for how long before the alarm, in minutes. */
     val choices = listOf(420, 450, 480, 510, 540)
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = AlarmStore.uiPrefs(ctx)
 
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("bedtimeOn", true)
     fun minutesBefore(ctx: Context) = prefs(ctx).getInt("bedtimeMin", 480)

@@ -85,13 +85,13 @@ object Palettes {
     val current: Palette get() = state.value
 
     fun load(ctx: Context) {
-        val key = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("palette", null)
+        val key = AlarmStore.uiPrefs(ctx).getString("palette", null)
         state.value = all.firstOrNull { it.key == key } ?: all[0]
     }
 
     fun set(ctx: Context, p: Palette) {
         state.value = p
-        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("palette", p.key).apply()
+        AlarmStore.uiPrefs(ctx).edit().putString("palette", p.key).apply()
     }
 }
 

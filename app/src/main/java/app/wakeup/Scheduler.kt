@@ -64,8 +64,11 @@ object Scheduler {
         }
     }
 
-    /** Schedules (or cancels, if off) the alarm's next regular ring. */
-    fun schedule(ctx: Context, a: Alarm) {
+    /**
+     * Schedules (or cancels, if off) the alarm's next regular ring. [rearm] is for the system's
+     * re-arming (reboot, time change, app opened), which never re-rings an alarm that just rang.
+     */
+    fun schedule(ctx: Context, a: Alarm, rearm: Boolean = false) {
         if (a.id == AlarmStore.TEST_ID) return
         if (!a.enabled) {
             // Only the regular ring. A pending snooze or wake-up check is cancelled on purpose
@@ -73,7 +76,9 @@ object Scheduler {
             cancelRing(ctx, a.id)
             return
         }
-        setAt(ctx, a.id, KIND_RING, a.nextTrigger().toMillis())
+        val now = java.time.ZonedDateTime.now()
+        val next = if (rearm) RingRules.nextRegular(a, now, AlarmStore.lastFired(a.id)) else a.nextTrigger(now)
+        setAt(ctx, a.id, KIND_RING, next.toMillis())
     }
 
     /** Next regular ring of a repeating alarm, at least a minute from now (so it can't re-fire). */
@@ -115,7 +120,7 @@ object Scheduler {
         AlarmStore.init(ctx)
         val now = System.currentTimeMillis()
         AlarmStore.alarms.value.forEach { a ->
-            schedule(ctx, a)
+            schedule(ctx, a, rearm = true)
             val snoozeAt = AlarmStore.snoozeUntil(a.id)
             if (snoozeAt > now) setAt(ctx, a.id, KIND_SNOOZE, snoozeAt)
             else if (snoozeAt != 0L) AlarmStore.setSnoozeUntil(a.id, 0)

@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,6 +117,10 @@ private fun RingScreen(inMission: Boolean, setInMission: (Boolean) -> Unit, clos
     if (s == null) return
 
     val service = AlarmService.instance
+    // The "switch to math" way out sticks for this ring.
+    var useMath by remember(s.alarm.id) { mutableStateOf(false) }
+    // A different alarm took over (from a check or a test): start from its own alarm screen.
+    LaunchedEffect(s.alarm.id) { setInMission(false) }
 
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().imePadding(),
@@ -123,7 +128,9 @@ private fun RingScreen(inMission: Boolean, setInMission: (Boolean) -> Unit, clos
         when {
             s.check -> CheckFace(s, onAwake = { service?.confirmAwake() })
             inMission -> MissionHost(
-                alarm = s.alarm,
+                alarm = if (useMath) s.alarm.copy(mission = Mission.MATH, missionLevel = 1, missionAmount = 5) else s.alarm,
+                offerMath = !useMath && RingRules.offerMathInstead(s.alarm.mission, s.ringingSince, rememberNow(5_000L)),
+                onUseMath = { useMath = true },
                 onDone = { service?.dismiss() },
                 onTimeout = {
                     setInMission(false)
@@ -224,7 +231,7 @@ private fun AlarmFace(s: RingState, onStart: () -> Unit, onSnooze: () -> Unit) {
 }
 
 @Composable
-private fun MissionHost(alarm: Alarm, onDone: () -> Unit, onTimeout: () -> Unit) {
+private fun MissionHost(alarm: Alarm, offerMath: Boolean, onUseMath: () -> Unit, onDone: () -> Unit, onTimeout: () -> Unit) {
     val limit = alarm.mission.idleLimitMs()
     var lastActive by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -260,6 +267,13 @@ private fun MissionHost(alarm: Alarm, onDone: () -> Unit, onTimeout: () -> Unit)
             trackColor = Card,
             drawStopIndicator = {},
         )
+        if (offerMath) {
+            // Lost the barcode, sensor acting up: after 10 minutes there's always a way out.
+            TextButton(onClick = { poke(); onUseMath() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Can't do this one? Switch to 5 math problems", color = Lav)
+            }
+        }
+        key(alarm.mission) {
         MissionContent(
             alarm = alarm,
             onActivity = poke,
@@ -270,6 +284,7 @@ private fun MissionHost(alarm: Alarm, onDone: () -> Unit, onTimeout: () -> Unit)
                 }
             },
         )
+        }
     }
 }
 

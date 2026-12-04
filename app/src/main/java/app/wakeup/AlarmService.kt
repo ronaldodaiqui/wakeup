@@ -40,6 +40,8 @@ data class RingState(
     val missedCheck: Boolean = false,
     /** Other alarms that went off during this one. One mission turns them all off. */
     val alsoRinging: Set<Int> = emptySet(),
+    /** When this ring started, for the "switch to math" way out of a mission you can't do. */
+    val ringingSince: Long = System.currentTimeMillis(),
 ) {
     val test: Boolean get() = alarm.id == AlarmStore.TEST_ID
     val canSnooze: Boolean get() = !check && !test && !missedCheck && snoozesLeft != 0
@@ -131,6 +133,8 @@ class AlarmService : Service() {
     /** 0..1 loudness from gentle start (1 = full). */
     private var level = 1f
     private var rampStart = 0L
+    /** Newest start request, so stopping never drops one that arrived a moment ago. */
+    private var lastStartId = 0
 
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
@@ -189,21 +193,21 @@ class AlarmService : Service() {
         val id = intent?.getIntExtra("id", -1) ?: -1
         val kind = intent?.getStringExtra("kind") ?: Scheduler.KIND_RING
         val current = _state.value
+        lastStartId = startId
 
         if (current != null) {
-            // Already ringing. A second alarm joins this one instead of queueing up behind it
-            // (1.6 pushed it back 2 minutes, again and again, so alarms piled up as "snoozed").
+            // Already ringing. A second alarm joins this one (one mission for all), never queued
+            // up behind it as a snooze (1.6 did that, and they piled up).
             goForeground(current)
-            val other = if (id != current.alarm.id && id != AlarmStore.TEST_ID && kind != Scheduler.KIND_CHECK)
-                AlarmStore.get(id) else null
-            if (other != null) {
-                if (current.check || current.test) {
-                    takeOver(other) // a real alarm beats a quiet check or a test
-                } else {
+            val other = AlarmStore.get(id)
+            when (RingRules.whileRinging(current, id, kind, other)) {
+                RingRules.WhileRinging.TAKE_OVER -> takeOver(other!!)
+                RingRules.WhileRinging.JOIN -> {
                     val s = current.copy(alsoRinging = current.alsoRinging + id)
                     _state.value = s
                     notifyState(s)
                 }
+                RingRules.WhileRinging.IGNORE -> {}
             }
             return START_NOT_STICKY
         }
@@ -407,7 +411,7 @@ class AlarmService : Service() {
             }
             // One check per morning. Before, finishing the alarm from a *missed* check scheduled
             // another check, which could miss again, forever: an alarm every ~6 minutes.
-            if (!s.check && !s.missedCheck && a.wakeCheck) Scheduler.scheduleWakeCheck(this, a)
+            if (RingRules.checkAfterDismiss(s)) Scheduler.scheduleWakeCheck(this, a)
             // Alarms that joined this one are done too.
             s.alsoRinging.forEach { other ->
                 AlarmStore.resetSnoozes(other)
@@ -440,7 +444,8 @@ class AlarmService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // Only stops if no newer alarm arrived in the meantime; if one did, it rings next.
+        stopSelfResult(lastStartId)
     }
 
     override fun onDestroy() {

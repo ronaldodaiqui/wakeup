@@ -3,6 +3,7 @@ package app.wakeup
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.UserManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -16,14 +17,39 @@ object AlarmStore {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var app: Context
+    private var ready = false
     private val _alarms = MutableStateFlow<List<Alarm>>(emptyList())
     val alarms: StateFlow<List<Alarm>> = _alarms
 
+    /**
+     * Everything lives in "device protected" storage, which Android can read right after a
+     * restart, before you unlock the phone. Normal storage can't be read until you unlock, so a
+     * phone that restarted overnight (system updates do this) would skip your alarms.
+     */
     fun init(context: Context) {
-        if (::prefs.isInitialized) return
-        app = context.applicationContext
-        prefs = context.applicationContext.getSharedPreferences("alarms", Context.MODE_PRIVATE)
+        val appCtx = context.applicationContext
+        val unlocked = appCtx.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
+        if (::prefs.isInitialized && (ready || !unlocked)) return
+        app = appCtx
+        val dp = appCtx.createDeviceProtectedStorageContext()
+        val meta = dp.getSharedPreferences("meta", Context.MODE_PRIVATE)
+        if (unlocked && !meta.getBoolean("moved", false)) {
+            // One-time move from the old location (builds 1.1–1.7).
+            dp.moveSharedPreferencesFrom(appCtx, "alarms")
+            dp.moveSharedPreferencesFrom(appCtx, "ui")
+            meta.edit().putBoolean("moved", true).commit()
+        }
+        // If the move hasn't happened and the phone is locked, load what's there and try again
+        // once it's unlocked.
+        ready = meta.getBoolean("moved", false)
+        prefs = dp.getSharedPreferences("alarms", Context.MODE_PRIVATE)
         _alarms.value = load()
+    }
+
+    /** Settings that aren't alarms (colors, bedtime nudge), in the same before-unlock storage. */
+    fun uiPrefs(ctx: Context): SharedPreferences {
+        init(ctx)
+        return app.createDeviceProtectedStorageContext().getSharedPreferences("ui", Context.MODE_PRIVATE)
     }
 
     private fun load(): List<Alarm> {
@@ -39,7 +65,9 @@ object AlarmStore {
         _alarms.value = sorted
         val arr = JSONArray()
         sorted.forEach { arr.put(it.toJson()) }
-        prefs.edit().putString("list", arr.toString()).apply()
+        // commit(), not apply(): written to disk before we go on, so a crash or restart right
+        // after can't bring back an old version of the list.
+        prefs.edit().putString("list", arr.toString()).commit()
         Bedtime.refresh(app)
     }
 
@@ -89,16 +117,20 @@ object AlarmStore {
     // --- Snooze bookkeeping ---
 
     fun snoozesUsed(id: Int) = prefs.getInt("snoozed_$id", 0)
-    fun addSnooze(id: Int) = prefs.edit().putInt("snoozed_$id", snoozesUsed(id) + 1).apply()
-    fun resetSnoozes(id: Int) = prefs.edit().remove("snoozed_$id").apply()
+    fun addSnooze(id: Int) = prefs.edit().putInt("snoozed_$id", snoozesUsed(id) + 1).commit()
+    fun resetSnoozes(id: Int) = prefs.edit().remove("snoozed_$id").commit()
 
     /** Pending snooze ring time per alarm, so the list can show it. */
     fun snoozeUntil(id: Int) = prefs.getLong("snoozeAt_$id", 0L)
-    fun setSnoozeUntil(id: Int, at: Long) = prefs.edit().putLong("snoozeAt_$id", at).apply()
+    fun setSnoozeUntil(id: Int, at: Long) = prefs.edit().putLong("snoozeAt_$id", at).commit()
 
     /** Pending wake-up check time per alarm, so it shows in the list and can be cancelled. */
     fun checkAt(id: Int) = prefs.getLong("checkAt_$id", 0L)
-    fun setCheckAt(id: Int, at: Long) = prefs.edit().putLong("checkAt_$id", at).apply()
+    fun setCheckAt(id: Int, at: Long) = prefs.edit().putLong("checkAt_$id", at).commit()
+
+    /** When this alarm last rang on schedule, so re-arming can't make it ring twice. */
+    fun lastFired(id: Int) = prefs.getLong("firedAt_$id", 0L)
+    fun setLastFired(id: Int, at: Long) = prefs.edit().putLong("firedAt_$id", at).commit()
 
     /** Something is still coming for this alarm: its next ring, a snooze, or a wake-up check. */
     fun isActive(a: Alarm, now: Long = System.currentTimeMillis()) =
