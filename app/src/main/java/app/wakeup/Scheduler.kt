@@ -101,13 +101,6 @@ object Scheduler {
         setAt(ctx, a.id, KIND_CHECK, at)
     }
 
-    /** An alarm went off while another was ringing: ring it a bit later instead of dropping it. */
-    fun retryLater(ctx: Context, id: Int) {
-        val at = System.currentTimeMillis() + 2 * 60_000L
-        AlarmStore.setSnoozeUntil(id, at)
-        setAt(ctx, id, KIND_SNOOZE, at)
-    }
-
     fun cancelRing(ctx: Context, id: Int) = cancelKind(ctx, id, KIND_RING)
 
     fun cancelAll(ctx: Context, id: Int) {

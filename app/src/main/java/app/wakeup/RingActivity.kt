@@ -187,6 +187,13 @@ private fun AlarmFace(s: RingState, onStart: () -> Unit, onSnooze: () -> Unit) {
             Text(a.label, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         }
         if (s.test) Text("Test alarm", color = Dim)
+        if (s.alsoRinging.isNotEmpty()) {
+            val n = s.alsoRinging.size
+            Text(
+                "+$n more alarm${if (n == 1) "" else "s"}. One mission turns them all off.",
+                color = Dim, textAlign = TextAlign.Center,
+            )
+        }
         if (s.missedCheck) Text("You didn't answer the wake-up check", color = Dim, textAlign = TextAlign.Center)
         Spacer(Modifier.weight(1f))
         if (a.mission != Mission.NONE) {
